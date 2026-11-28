@@ -104,24 +104,59 @@ void voicePlay(const char *id)
     static uint8_t pkt[512];
     static int16_t pcm[VOICE_MAX_FRAME];
 
+    // El .bop mas grande mide ~13.4 KB. Cargarlo entero en RAM ANTES de
+    // encender el ampli elimina los stalls de LittleFS durante la
+    // reproduccion (causa de underruns/audio roto).
+    static uint8_t fileBuf[16384];
+    const size_t fileSize = f.size();
+    size_t loaded = 0;
+    if (fileSize <= sizeof(fileBuf))
+        loaded = f.read(fileBuf, fileSize);
+
     audioUnmute();
 
-    uint8_t lb[2];
-    while (f.available() >= 2)
+    if (loaded == fileSize && loaded >= 8)
     {
-        if (f.read(lb, 2) != 2) break;
-        int len = lb[0] | (lb[1] << 8);
-        if (len <= 0 || len > (int)sizeof(pkt)) break;
-        if (f.read(pkt, len) != len) break;
-
-        int n = opus_decode(dec, (const unsigned char *)pkt, len,
-                            pcm, VOICE_MAX_FRAME, 0);
-        if (n < 0)
+        const uint8_t *p = fileBuf + 8;   // tras "BOP1" + rate + flags
+        const uint8_t *end = fileBuf + loaded;
+        while (end - p >= 2)
         {
-            Serial.printf("[voice] decode error %d en %s\n", n, path);
-            break;
+            int len = p[0] | (p[1] << 8);
+            p += 2;
+            if (len <= 0 || len > (int)sizeof(pkt) || end - p < len) break;
+
+            int n = opus_decode(dec, (const unsigned char *)p, len,
+                                pcm, VOICE_MAX_FRAME, 0);
+            if (n < 0)
+            {
+                Serial.printf("[voice] decode error %d en %s\n", n, path);
+                break;
+            }
+            audioWritePCMGain(pcm, (size_t)n, 0.7f);
+            p += len;
         }
-        audioWritePCM(pcm, (size_t)n);
+    }
+    else
+    {
+        // Respaldo por si algun .bop futuro supera el buffer: streaming.
+        f.seek(8);
+        uint8_t lb[2];
+        while (f.available() >= 2)
+        {
+            if (f.read(lb, 2) != 2) break;
+            int len = lb[0] | (lb[1] << 8);
+            if (len <= 0 || len > (int)sizeof(pkt)) break;
+            if (f.read(pkt, len) != len) break;
+
+            int n = opus_decode(dec, (const unsigned char *)pkt, len,
+                                pcm, VOICE_MAX_FRAME, 0);
+            if (n < 0)
+            {
+                Serial.printf("[voice] decode error %d en %s\n", n, path);
+                break;
+            }
+            audioWritePCMGain(pcm, (size_t)n, 0.7f);
+        }
     }
 
     f.close();

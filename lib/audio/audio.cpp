@@ -11,47 +11,68 @@
 // para todo (si cada uno usara su tasa habria que reinstalarlo).
 #define SAMPLE_RATE 16000
 
+// Amplitud de beeps rebajada (antes 22000): menos pico de corriente en el
+// 3V3 compartido con TFT/teclado, que es lo que corrompe el panel.
+#define BEEP_AMP 12000
+
 void audioMute();
 void audioUnmute();
 
+// Escribe todo el bloque, tolerando escrituras parciales del DMA. Si el
+// driver se atasca, aborta el bloque completo (nunca deja medio bloque).
+static bool audioWriteAll(const int16_t *data, size_t samples, TickType_t timeout)
+{
+    if (!data || samples == 0) return true;
+    const uint8_t *p = (const uint8_t *)data;
+    size_t remaining = samples * sizeof(int16_t);
+    while (remaining > 0)
+    {
+        size_t written = 0;
+        esp_err_t err = i2s_write(I2S_NUM_0, p, remaining, &written, timeout);
+        if (err != ESP_OK || written == 0) return false;
+        p += written;
+        remaining -= written;
+    }
+    return true;
+}
+
 void beep(int freq, int durationMs)
 {
-    // Buffer mono: 1 muestra int16 por frame (formato ONLY_LEFT).
     int frames = SAMPLE_RATE * durationMs / 1000;
     if (frames <= 0) return;
-    int16_t *buf = (int16_t *)malloc(frames * sizeof(int16_t));
-    if (!buf) return;
-
-    int16_t amp = 22000;  // deja headroom para evitar recorte con el ruido electrico
-    int ramp = SAMPLE_RATE * 5 / 1000;  // rampa de 5 ms para evitar clicks
-    if (ramp > frames / 2) ramp = frames / 2;
-
-    for (int i = 0; i < frames; i++)
-    {
-        float env = 1.0f;
-        if (i < ramp)                env = (float)i / ramp;             // fade-in
-        else if (i > frames - ramp)  env = (float)(frames - i) / ramp;  // fade-out
-
-        float t = (float)i / SAMPLE_RATE;
-        int16_t s = (int16_t)(sin(2.0 * 3.14159 * freq * t) * amp * env);
-        buf[i] = s;  // mono
-    }
 
     audioUnmute();
 
-    size_t written;
-    i2s_write(I2S_NUM_0, buf, frames * sizeof(int16_t), &written, portMAX_DELAY);
-    free(buf);
+    // Generacion por bloques con fase continua: sin malloc y sin picos
+    // de memoria que fragmenten el heap.
+    static int16_t chunk[256];
+    const int ramp = SAMPLE_RATE * 5 / 1000;  // rampa de 5 ms
+    double phase = 0.0;
+    const double step = 2.0 * 3.14159265358979 * freq / SAMPLE_RATE;
 
-    // Cola de silencio para separar beeps y garantizar que termine en cero
-    int16_t silence[512] = {0};
-    i2s_write(I2S_NUM_0, silence, sizeof(silence), &written, portMAX_DELAY);
+    int done = 0;
+    while (done < frames)
+    {
+        int n = frames - done;
+        if (n > (int)(sizeof(chunk) / sizeof(chunk[0]))) n = sizeof(chunk) / sizeof(chunk[0]);
 
-    // Esperar a que el silencio se reproduzca (salida en 0) ANTES de mutear,
-    // asi el corte de SD no produce pop/click en los beeps cortos.
-    delay(25);
+        for (int i = 0; i < n; i++)
+        {
+            int idx = done + i;
+            float env = 1.0f;
+            if (idx < ramp)                 env = (float)idx / ramp;
+            else if (idx > frames - ramp)   env = (float)(frames - idx) / ramp;
+            chunk[i] = (int16_t)(sin(phase) * BEEP_AMP * env);
+            phase += step;
+        }
+        if (!audioWriteAll(chunk, n, pdMS_TO_TICKS(200))) break;
+        done += n;
+    }
 
-    // Mutear de nuevo para eliminar el ruido de fondo en idle
+    // Cola de silencio para que el ampli termine en cero.
+    static const int16_t silence[256] = {0};
+    audioWriteAll(silence, 256, pdMS_TO_TICKS(200));
+    delay(20);
     audioMute();
 }
 
@@ -68,8 +89,10 @@ bool initAudio()
     i2s_config.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;
     i2s_config.communication_format = I2S_COMM_FORMAT_STAND_I2S;
     i2s_config.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
-    i2s_config.dma_buf_count = 4;
-    i2s_config.dma_buf_len = 256;
+    // 8 x 512 frames = 256 ms de margen: absorbe los stalls de LittleFS
+    // al leer/decodificar Opus sin underrun.
+    i2s_config.dma_buf_count = 8;
+    i2s_config.dma_buf_len = 512;
     i2s_config.use_apll = false;
 
     esp_err_t err = i2s_driver_install(I2S_NUM_0, &i2s_config, 0, NULL);
@@ -107,14 +130,33 @@ void audioMute()
     i2s_zero_dma_buffer(I2S_NUM_0);
 }
 
-void audioWritePCM(const int16_t* data, size_t samples)
+void audioWritePCMGain(const int16_t* data, size_t samples, float gain)
 {
     if (!data || samples == 0) return;
-    size_t written;
-    // Timeout corto: si el DMA se colgara, mejor perder audio que
-    // wedgear el loop de la app.
-    i2s_write(I2S_NUM_0, data, samples * sizeof(int16_t), &written,
-              pdMS_TO_TICKS(500));
+
+    // Bloque estatico: evita malloc/free en cada frase (fragmentacion).
+    static int16_t buf[512];
+    size_t pos = 0;
+    while (pos < samples)
+    {
+        size_t n = samples - pos;
+        if (n > sizeof(buf) / sizeof(buf[0])) n = sizeof(buf) / sizeof(buf[0]);
+
+        for (size_t i = 0; i < n; i++)
+        {
+            float s = (float)data[pos + i] * gain;
+            if (s > 32767.0f) s = 32767.0f;
+            if (s < -32768.0f) s = -32768.0f;
+            buf[i] = (int16_t)s;
+        }
+        if (!audioWriteAll(buf, n, pdMS_TO_TICKS(500))) break;
+        pos += n;
+    }
+}
+
+void audioWritePCM(const int16_t* data, size_t samples)
+{
+    audioWritePCMGain(data, samples, 1.0f);
 }
 
 void audioPlayPCM(const int16_t* pcm, size_t sampleCount, float gain)
@@ -122,33 +164,10 @@ void audioPlayPCM(const int16_t* pcm, size_t sampleCount, float gain)
     if (!pcm || sampleCount == 0) return;
 
     audioUnmute();
+    audioWritePCMGain(pcm, sampleCount, gain);
 
-    const size_t CHUNK = 1024;
-    int16_t* buf = (int16_t*)malloc(CHUNK * sizeof(int16_t));
-    if (!buf) { audioMute(); return; }
-
-    size_t pos = 0;
-    while (pos < sampleCount)
-    {
-        size_t n = sampleCount - pos;
-        if (n > CHUNK) n = CHUNK;
-        for (size_t i = 0; i < n; i++)
-        {
-            float s = (float)pcm[pos + i] * gain;
-            if (s > 32767.0f) s = 32767.0f;
-            if (s < -32768.0f) s = -32768.0f;
-            buf[i] = (int16_t)s;
-        }
-        size_t written;
-        i2s_write(I2S_NUM_0, buf, n * sizeof(int16_t), &written, portMAX_DELAY);
-        pos += n;
-    }
-    free(buf);
-
-    // Cola de silencio + mute, igual que beep()
-    int16_t silence[512] = {0};
-    size_t written;
-    i2s_write(I2S_NUM_0, silence, sizeof(silence), &written, portMAX_DELAY);
-    delay(25);
+    static const int16_t silence[256] = {0};
+    audioWriteAll(silence, 256, pdMS_TO_TICKS(200));
+    delay(20);
     audioMute();
 }

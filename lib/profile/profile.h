@@ -7,24 +7,16 @@ struct Range { int lo; int hi; };
 extern char lang;          // 'E'=ESP, 'I'=ENG
 extern int age;
 extern char gender;        // 'M'=masculino, 'F'=femenino
-extern int exerciseType;   // 0=Ninguno, 1=Deporte, 2=Otro(con intensidad)
-extern int sportSel;       // 0-6 indice de tableSport (6 = "Otro deporte")
-extern int exerciseLevel;  // 0=Baja, 1=Media, 2=Alta (cuando exerciseType==2)
-extern int conditionSel;   // 0=Ninguna, 1-6 (ver tableDisease)
+extern int conditionSel;   // 0=Ninguna, 1=Asma controlada, 2=Hipertension
 extern bool conditions;    // derivado de conditionSel
 extern char ageInput[4];
 extern int ageIdx;
 
-// Tablas de rango BPM (reposo por edad / actividad / enfermedad / deporte).
-// Alineadas con los audios del flujo: deportes G03-G09 (1-7, 7=Otro) y
-// padecimientos H03-H08 (1-6).
-// TODO(user): sustituir por la tabla completa de referencia del proyecto
-// cuando me la pases; hoy es una aproximacion.
+// Tabla de rango BPM en reposo por edad y padecimiento.
+// Ya no hay tablas de deporte/actividad: el registro solo pide edad,
+// sexo y padecimiento.
 extern const Range tableAge[9][2];
-extern const Range tableExercise[3][2];
-extern const Range tableDisease[6][2];
-extern const Range tableSport[7][2];
-extern const char* sportNames[2][7];
+extern const Range tableDisease[2][2];
 
 int ageToRow(int a);
 void computeRange(int &lo, int &hi);

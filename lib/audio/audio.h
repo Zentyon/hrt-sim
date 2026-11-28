@@ -16,6 +16,10 @@ void audioUnmute();
 // Lo usa voice.cpp para los frames decodificados (320 muestras = 20 ms).
 void audioWritePCM(const int16_t* data, size_t samples);
 
+// Igual que audioWritePCM pero aplica ganancia (0..1) y limita a int16.
+// La voz usa ~0.7 para bajar el pico de corriente del amplificador.
+void audioWritePCMGain(const int16_t* data, size_t samples, float gain);
+
 // Reproduce PCM mono 16-bit a SAMPLE_RATE (datos en flash; se copian
 // a RAM por bloques porque el DMA de I2S no lee de flash).
 void audioPlayPCM(const int16_t* pcm, size_t sampleCount, float gain = 1.0f);

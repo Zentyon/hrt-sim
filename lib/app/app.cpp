@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <driver/i2s.h>
+#include <esp_system.h>
 #include "app.h"
 #include "profile.h"
 #include "keypad.h"
@@ -57,10 +58,9 @@ void ledsSetCategory(int cat)
 
 // --------------------------------------------------- clasificacion BPM
 
-// TODO(tabla de referencia): hoy la clasificacion usa los rangos de
-// computeRange() (aproximacion por edad/deporte/padecimiento). Cuando
-// pases la tabla completa de referencia del proyecto, sustituir el
-// calculo de computeRange() en profile.cpp (aqui NO cambia nada).
+// Clasificacion por bandas del rango de referencia (edad o padecimiento).
+// Los casos de prueba del documento usan ademas su categoria forzada
+// (assignedCat), porque el caso 100-105 debe salir amarillo.
 static int classifyBpm(int v)
 {
     if (v <= 0) return -1;
@@ -74,12 +74,49 @@ static int classifyBpm(int v)
     return 2;                                               // rojo
 }
 
-// BPM objetivo del simulador: reposo normal ~90 ppm (lo que se ve en la
-// pantalla y en el resultado). La senal anade HRV/jitter, asi que el numero
-// final oscila un par de ppm alrededor de 90.
-static int pickTargetBpm()
+// Casos de prueba del documento: perfil exacto -> intervalo de BPM y
+// clasificacion esperada (0 verde, 1 amarillo, 2 rojo). El caso 3
+// (mujer 22 sin padecimientos, 100-105) es amarillo por definicion
+// aunque quede fuera del rango de referencia.
+struct TestCase {
+    int  age;
+    char gender;
+    int  condition;
+    int  lo;
+    int  hi;
+    int  cat;
+};
+
+static const TestCase testCases[] = {
+    {53, 'F', 1,  75,  85, 0},   // asma controlada
+    {23, 'M', 0,  65,  80, 0},   // sin padecimientos
+    {22, 'F', 0, 100, 105, 1},   // sin padecimientos -> precaucion
+    {49, 'F', 2,  70,  85, 0},   // hipertension
+};
+static const int testCaseCount = sizeof(testCases) / sizeof(testCases[0]);
+
+// Categoria asignada a la medicion en curso (forzada para los casos de
+// prueba). -1 = calcular al final con las bandas normales.
+static int assignedCat = -1;
+
+static int pickTargetBpm(int &cat)
 {
-    return 90;
+    for (int i = 0; i < testCaseCount; i++)
+    {
+        const TestCase &t = testCases[i];
+        if (age == t.age && gender == t.gender && conditionSel == t.condition)
+        {
+            cat = t.cat;
+            return t.lo + (int)(esp_random() % (uint32_t)(t.hi - t.lo + 1));
+        }
+    }
+
+    // Perfil no listado: centro del rango de referencia (lectura estable).
+    int lo, hi;
+    computeRange(lo, hi);
+    int target = (lo + hi) / 2;
+    cat = classifyBpm(target);
+    return target;
 }
 
 // ------------------------------------------------------------- flujo
@@ -93,6 +130,7 @@ static void goMenu()
 {
     state = ST_MENU;
     stateStart = millis();
+    displayRecover();   // limpia cualquier desincronizacion del panel
     showMenu();
     say("C01");
 }
@@ -103,7 +141,9 @@ static void startMeasurement()
     // no-deteccion). La pantalla de "coloque la muneca" dura 3 s y de ahi
     // salta directo a la medicion.
     simSetFinger(true);
-    simSetTargetBpm(pickTargetBpm());
+    int cat;
+    simSetTargetBpm(pickTargetBpm(cat));
+    assignedCat = cat;
     sensorBeginMeasurement();
     j07Said = false;
     stableSince = 0;
@@ -230,10 +270,10 @@ static void handleOnGender(char key)
         if (gender == 'M' || gender == 'F')
         {
             beep(1000, 60);
-            state = ST_ON_EXERCISE;
+            state = ST_ON_CONDITIONS;
             stateStart = millis();
-            showOnExercise();
-            say("G01");
+            showOnConditions();
+            say("H01");
         }
         else say("D06");
     }
@@ -248,112 +288,9 @@ static void handleOnGender(char key)
     }
 }
 
-static void handleOnExercise(char key)
-{
-    if (key == 'A')          // si: lista de deportes 1-7
-    {
-        exerciseType = 1;
-        sportSel = 0;
-        beep(1000, 60);
-        state = ST_ON_EXERCISE_INTENSITY;
-        stateStart = millis();
-        showOnExerciseIntensity();
-        say("G02");
-        for (int i = 0; i < 7; i++)       // lee la lista completa
-        {
-            char vid[4];
-            snprintf(vid, sizeof(vid), "G%02d", 3 + i);
-            say(vid);
-        }
-    }
-    else if (key == 'B')     // no: nivel de actividad 1-3
-    {
-        exerciseType = 2;
-        exerciseLevel = 1;
-        beep(1000, 60);
-        state = ST_ON_EXERCISE_INTENSITY;
-        stateStart = millis();
-        showOnExerciseIntensity();
-        say("G17");
-        say("F01");
-    }
-    else if (key == 'C')
-    {
-        say("S05");
-        state = ST_ON_GENDER;
-        stateStart = millis();
-        showOnGender();
-        say("D01");
-    }
-}
-
-static void handleOnIntensity(char key)
-{
-    if (exerciseType == 1)   // lista de deportes
-    {
-        if (key >= '1' && key <= '7')
-        {
-            sportSel = key - '1';
-            showOnExerciseIntensity();
-            char vid[4];
-            snprintf(vid, sizeof(vid), "G%02d", 10 + sportSel);  // G10..G16
-            say(vid);
-        }
-        else if (key == 'A')
-        {
-            if (sportSel >= 0 && sportSel <= 6)
-            {
-                beep(1000, 60);
-                state = ST_ON_CONDITIONS;
-                stateStart = millis();
-                showOnConditions();
-                say("H01");
-            }
-            else say("G18");
-        }
-        else if (key == 'C' || key == 'B')
-        {
-            say("S05");
-            state = ST_ON_EXERCISE;
-            stateStart = millis();
-            showOnExercise();
-            say("G01");
-        }
-        else say("G18");
-    }
-    else                     // nivel de actividad 1-3
-    {
-        if (key >= '1' && key <= '3')
-        {
-            exerciseLevel = key - '1';
-            showOnExerciseIntensity();
-            char vid[4];
-            snprintf(vid, sizeof(vid), "F%02d", 2 + exerciseLevel);  // F02..F04
-            say(vid);
-        }
-        else if (key == 'A')
-        {
-            beep(1000, 60);
-            state = ST_ON_CONDITIONS;
-            stateStart = millis();
-            showOnConditions();
-            say("H01");
-        }
-        else if (key == 'C' || key == 'B')
-        {
-            say("S05");
-            state = ST_ON_EXERCISE;
-            stateStart = millis();
-            showOnExercise();
-            say("G01");
-        }
-        else say("S01");
-    }
-}
-
 static void handleOnConditions(char key)
 {
-    if (key == 'A')          // si: lista de padecimientos 1-6
+    if (key == 'A')          // si: lista de padecimientos 1-2
     {
         conditionSel = 0;
         beep(1000, 60);
@@ -361,12 +298,8 @@ static void handleOnConditions(char key)
         stateStart = millis();
         showOnConditionType();
         say("H02");
-        for (int i = 0; i < 6; i++)       // lee la lista completa
-        {
-            char vid[4];
-            snprintf(vid, sizeof(vid), "H%02d", 3 + i);
-            say(vid);
-        }
+        say("H07");   // 1: Asma controlada
+        say("H04");   // 2: Hipertension
     }
     else if (key == 'B')     // no
     {
@@ -383,26 +316,26 @@ static void handleOnConditions(char key)
     else if (key == 'C')
     {
         say("S05");
-        state = ST_ON_EXERCISE_INTENSITY;
+        state = ST_ON_GENDER;
         stateStart = millis();
-        showOnExerciseIntensity();
+        showOnGender();
+        say("D01");
     }
 }
 
 static void handleOnConditionType(char key)
 {
-    if (key >= '1' && key <= '6')
+    if (key >= '1' && key <= '2')
     {
         conditionSel = key - '0';
         conditions = true;
         showOnConditionType();
-        char vid[4];
-        snprintf(vid, sizeof(vid), "H%02d", 9 + conditionSel);  // H09..H14
-        say(vid);
+        // Audios existentes: 1=Asma (H13), 2=Hipertension (H10).
+        say(conditionSel == 1 ? "H13" : "H10");
     }
     else if (key == 'A')
     {
-        if (conditionSel >= 1 && conditionSel <= 6)
+        if (conditionSel >= 1 && conditionSel <= 2)
         {
             beep(1000, 60);
             state = ST_ON_REVIEW;
@@ -436,9 +369,19 @@ static void handleOnReview(char key)
     else if (key == 'C')
     {
         say("S05");
-        state = ST_ON_CONDITION_TYPE;
-        stateStart = millis();
-        showOnConditionType();
+        if (conditionSel > 0)
+        {
+            state = ST_ON_CONDITION_TYPE;
+            stateStart = millis();
+            showOnConditionType();
+        }
+        else
+        {
+            state = ST_ON_CONDITIONS;
+            stateStart = millis();
+            showOnConditions();
+            say("H01");
+        }
     }
     else if (key == 'B')
     {
@@ -565,23 +508,27 @@ static void handleConfigReset(char key)
 static void finishMeasurement()
 {
     int finalBpm = simGetFinalAvg();
+    int targetBpm = simGetTargetBpm();
 
     SensorMeasure m;
     sensorReadMeasure(m);
-    int cat = (bpmCount == 0) ? -1 : classifyBpm(finalBpm);
+    int cat = (bpmCount == 0) ? -1
+            : (assignedCat >= 0 ? assignedCat : classifyBpm(finalBpm));
 
-    // Notificar a la app movil (BLE)
+    // Notificar a la app movil (BLE): bpm = valor seleccionado,
+    // avg/max/min = estadistica real de la senal simulada.
     char json[192];
     snprintf(json, sizeof(json),
              "{\"bpm\":%d,\"avg\":%d,\"max\":%d,\"min\":%d,\"spo2\":%d,"
              "\"spo2Valid\":%s,\"cat\":%d,\"age\":%d,\"gender\":\"%c\"}",
-             finalBpm, m.avgBpm, m.maxBpm, m.minBpm, m.spo2,
+             targetBpm, m.avgBpm, m.maxBpm, m.minBpm, m.spo2,
              m.spo2Valid ? "true" : "false", cat, age,
              (gender ? gender : ' '));
     bleNotifyMeasurement(json);
 
     state = ST_RESULT;
     stateStart = millis();
+    displayRecover();
     showResult(cat);
     beep(1000, 100); delay(150); beep(1500, 100); delay(150); beep(2000, 150);
 
@@ -625,6 +572,10 @@ void appSetup()
 {
     Serial.begin(115200);
     delay(300);
+    Serial.printf("[boot] reset_reason=%d heap=%lu min=%lu\n",
+                  (int)esp_reset_reason(),
+                  (unsigned long)ESP.getFreeHeap(),
+                  (unsigned long)ESP.getMinFreeHeap());
 
     // La voz (.bop) y los beeps necesitan el ampli encendido desde initAudio().
     // TEMPORAL: cols tras cada subsistema (ver donde se caen)
@@ -693,61 +644,20 @@ void appSetup()
 
 // -------------------------------------------------------------- loop
 
-// TEMPORAL: barrido de pines candidatos. Libera el I2S y prueba cada GPIO en
-// HIGH y LOW, imprimiendo el estado de las 4 columnas en cada caso. El pin
-// cuyo nivel haga cambiar las columnas es el que comparte pista con el rail
-// de pull-ups. Reiniciar la placa al terminar (el audio queda sin driver).
-static void pinSweep()
-{
-    Serial.println("[sweep] liberando I2S...");
-    i2s_driver_uninstall(I2S_NUM_0);
-    delay(50);
-
-    static const uint8_t pins[] = {4, 27, 15, 16, 12, 13, 14, 19, 2, 5};
-    char c0, c1, c2, c3;
-    for (uint8_t i = 0; i < sizeof(pins); i++)
-    {
-        pinMode(pins[i], OUTPUT);
-        digitalWrite(pins[i], HIGH); delay(30);
-        c0 = keypadColLow(0) ? 'L' : 'H'; c1 = keypadColLow(1) ? 'L' : 'H';
-        c2 = keypadColLow(2) ? 'L' : 'H'; c3 = keypadColLow(3) ? 'L' : 'H';
-        Serial.printf("[sweep] GPIO%u HIGH -> cols=%c%c%c%c\n", pins[i], c0, c1, c2, c3);
-        digitalWrite(pins[i], LOW); delay(30);
-        c0 = keypadColLow(0) ? 'L' : 'H'; c1 = keypadColLow(1) ? 'L' : 'H';
-        c2 = keypadColLow(2) ? 'L' : 'H'; c3 = keypadColLow(3) ? 'L' : 'H';
-        Serial.printf("[sweep] GPIO%u LOW  -> cols=%c%c%c%c\n", pins[i], c0, c1, c2, c3);
-        pinMode(pins[i], INPUT);
-        delay(10);
-    }
-    Serial.println("[sweep] fin (reinicia la placa para recuperar el audio)");
-}
-
 void appLoop()
 {
-    // --- pruebas de campo por serial (TEMPORAL: quitar al terminar) ---
-    // 's' alterna el pin SD del ampli (GPIO12); 'p' imprime el estado de pines;
-    // 'w' barre pines candidatos para encontrar el que tumba las columnas.
-    static bool sdHigh = false;
+    // --- diagnostico por serial (sin comandos que rompan el audio) ---
+    // 'p' imprime pines; 'm' fuerza una medicion.
     while (Serial.available())
     {
         const int ch = Serial.read();
-        if (ch == 's')
-        {
-            sdHigh = !sdHigh;
-            digitalWrite(PIN_I2S_SD, sdHigh ? HIGH : LOW);
-            Serial.printf("[test] amp SD (GPIO12) = %s\n", sdHigh ? "HIGH" : "LOW");
-        }
-        else if (ch == 'p')
+        if (ch == 'p')
         {
             Serial.printf("[test] SD=%d BCLK=%d LRC=%d DIN=%d LED13=%d LED14=%d LED19=%d\n",
                           digitalRead(PIN_I2S_SD), digitalRead(PIN_I2S_BCLK),
                           digitalRead(PIN_I2S_LRC), digitalRead(PIN_I2S_DIN),
                           digitalRead(PIN_LED_VERDE), digitalRead(PIN_LED_AMARILLO),
                           digitalRead(PIN_LED_ROJO));
-        }
-        else if (ch == 'w')
-        {
-            pinSweep();
         }
         else if (ch == 'm')
         {
@@ -756,6 +666,17 @@ void appLoop()
         }
     }
     bleUpdate();
+
+    // Diagnostico periodico: heap y tiempo de loop (para detectar fugas
+    // o bloqueos antes de que se corrompa el TFT/audio).
+    static uint32_t lastDiag = 0;
+    if (millis() - lastDiag >= 30000)
+    {
+        lastDiag = millis();
+        Serial.printf("[diag] heap=%lu min=%lu\n",
+                      (unsigned long)ESP.getFreeHeap(),
+                      (unsigned long)ESP.getMinFreeHeap());
+    }
 
     char key = getKey();
     if (key)
@@ -768,8 +689,6 @@ void appLoop()
             case ST_ON_LANG:               handleOnLang(key); break;
             case ST_ON_AGE:                handleOnAge(key); break;
             case ST_ON_GENDER:             handleOnGender(key); break;
-            case ST_ON_EXERCISE:           handleOnExercise(key); break;
-            case ST_ON_EXERCISE_INTENSITY: handleOnIntensity(key); break;
             case ST_ON_CONDITIONS:         handleOnConditions(key); break;
             case ST_ON_CONDITION_TYPE:     handleOnConditionType(key); break;
             case ST_ON_REVIEW:             handleOnReview(key); break;

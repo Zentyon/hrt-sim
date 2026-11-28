@@ -7,10 +7,7 @@ static Preferences prefs;
 char lang = 'E';       // 'E'=ESP, 'I'=ENG
 int age = 0;
 char gender = ' ';     // 'M'=masculino, 'F'=femenino
-int exerciseType = 0;   // 0=Ninguno, 1=Deporte, 2=Otro(intensidad)
-int sportSel = 0;       // 0-6 indice de tableSport
-int exerciseLevel = 0;  // 0=Baja, 1=Media, 2=Alta (cuando exerciseType==2)
-int conditionSel = 0;   // 0=Ninguna, 1-6 (ver tableDisease)
+int conditionSel = 0;   // 0=Ninguna, 1=Asma controlada, 2=Hipertension
 bool conditions = false; // derivado de conditionSel
 char ageInput[4] = {0};
 int ageIdx = 0;
@@ -28,41 +25,11 @@ const Range tableAge[9][2] = {
     {{60,100},{60,95}}      // 46-55
 };
 
-// Hoja3: Actividad [intensidad-1][0]=Mujer, [1]=Hombre
-const Range tableExercise[3][2] = {
-    {{52,72},{48,68}},   // 1: Baja
-    {{58,78},{55,75}},   // 2: Media
-    {{43,58},{40,55}}    // 3: Alta
-};
-
-// Hoja4: Enfermedad [idx-1][0]=Mujer, [1]=Hombre
-// Orden identico a los audios H03-H08 (1 diabetes ... 6 insuf. cardiaca).
-const Range tableDisease[6][2] = {
-    {{70,100},{65,95}},   // 1: Diabetes
-    {{60,95},{60,90}},    // 2: Hipertension
-    {{85,115},{80,110}},  // 3: Hipertiroidismo
-    {{80,105},{75,100}},  // 4: Anemia
-    {{65,100},{60,95}},   // 5: Asma
-    {{75,100},{70,95}}    // 6: Insuf. cardiaca
-};
-
-// Deporte [0]=Mujer, [1]=Hombre. Orden identico a los audios G03-G09;
-// la fila 7 ("Otro deporte") no tiene rango propio: computeRange usa
-// la tabla por edad en ese caso.
-const Range tableSport[7][2] = {
-    {{53,73},{50,70}},    // 1: Correr
-    {{48,68},{45,65}},    // 2: Ciclismo
-    {{48,68},{45,65}},    // 3: Natacion
-    {{53,73},{50,70}},    // 4: Futbol
-    {{53,73},{50,70}},    // 5: Basquetbol
-    {{58,78},{55,75}},    // 6: Gimnasia
-    {{0,0},{0,0}}         // 7: Otro deporte (sin uso directo)
-};
-
-// Nombres de deportes [idioma][indice 0-6]
-const char* sportNames[2][7] = {
-    {"Correr","Ciclismo","Natacion","Futbol","Basquetbol","Gimnasia","Otro deporte"},
-    {"Running","Cycling","Swimming","Soccer","Basketball","Gym","Other sport"}
+// Padecimientos [idx-1][0]=Mujer, [1]=Hombre.
+// Orden: 1=Asma controlada, 2=Hipertension.
+const Range tableDisease[2][2] = {
+    {{65,100},{60,95}},   // 1: Asma controlada
+    {{60,95},{60,90}}     // 2: Hipertension
 };
 
 int ageToRow(int a) {
@@ -81,29 +48,9 @@ void computeRange(int &lo, int &hi)
 {
     int g = (gender == 'M') ? 1 : 0;
 
-    if (conditionSel > 0 && conditionSel <= 6)
+    if (conditionSel > 0 && conditionSel <= 2)
     {
         Range r = tableDisease[conditionSel - 1][g];
-        lo = r.lo; hi = r.hi;
-    }
-    else if (exerciseType == 1)
-    {
-        if (sportSel == 6)
-        {
-            // "Otro deporte": sin tabla propia, aproximar por edad.
-            int row = ageToRow(age);
-            lo = tableAge[row][g].lo;
-            hi = tableAge[row][g].hi;
-        }
-        else
-        {
-            Range r = tableSport[sportSel][g];
-            lo = r.lo; hi = r.hi;
-        }
-    }
-    else if (exerciseType == 2)
-    {
-        Range r = tableExercise[exerciseLevel][g];
         lo = r.lo; hi = r.hi;
     }
     else
@@ -121,9 +68,6 @@ void saveProfile()
     prefs.putChar("lang", lang);
     prefs.putUInt("age", age);
     prefs.putChar("gender", gender);
-    prefs.putUInt("exerciseType", exerciseType);
-    prefs.putUInt("sportSel", sportSel);
-    prefs.putUInt("exerciseLevel", exerciseLevel);
     prefs.putUInt("conditionSel", conditionSel);
     prefs.end();
 }
@@ -137,10 +81,8 @@ bool loadProfile()
         lang = prefs.getChar("lang", 'E');
         age = prefs.getUInt("age", 0);
         gender = prefs.getChar("gender", ' ');
-        exerciseType = prefs.getUInt("exerciseType", 0);
-        sportSel = prefs.getUInt("sportSel", 0);
-        exerciseLevel = prefs.getUInt("exerciseLevel", 0);
         conditionSel = prefs.getUInt("conditionSel", 0);
+        if (conditionSel > 2) conditionSel = 0;
         conditions = (conditionSel > 0);
     }
     prefs.end();
@@ -161,11 +103,12 @@ bool profileIsValid()
 
 int profileToJson(char *buf, size_t n)
 {
+    // Se conservan exercise/sport/level en 0 por compatibilidad con la app;
+    // el dispositivo ya no usa actividad/deporte.
     return snprintf(buf, n,
-        "{\"lang\":\"%c\",\"age\":%d,\"gender\":\"%c\",\"exercise\":%d,"
-        "\"sport\":%d,\"level\":%d,\"condition\":%d}",
-        lang, age, (gender ? gender : ' '), exerciseType,
-        sportSel, exerciseLevel, conditionSel);
+        "{\"lang\":\"%c\",\"age\":%d,\"gender\":\"%c\",\"exercise\":0,"
+        "\"sport\":0,\"level\":0,\"condition\":%d}",
+        lang, age, (gender ? gender : ' '), conditionSel);
 }
 
 // Extrae un entero por clave: busca "\"clave\":". Sin parser JSON
@@ -200,10 +143,9 @@ bool profileFromJson(const char *json)
     if (jsonChar(json, "lang", &c) && (c == 'E' || c == 'I')) lang = c;
     if (jsonInt(json, "age", &v)) age = constrain(v, 0, 120);
     if (jsonChar(json, "gender", &c) && (c == 'M' || c == 'F')) gender = c;
-    if (jsonInt(json, "exercise", &v)) exerciseType = constrain(v, 0, 2);
-    if (jsonInt(json, "sport", &v)) sportSel = constrain(v, 0, 6);
-    if (jsonInt(json, "level", &v)) exerciseLevel = constrain(v, 0, 2);
-    if (jsonInt(json, "condition", &v)) conditionSel = constrain(v, 0, 6);
+    // exercise/sport/level se ignoran: el dispositivo ya no los usa.
+    // Valores viejos 3-6 se descartan (ya no existen esos padecimientos).
+    if (jsonInt(json, "condition", &v)) conditionSel = (v >= 0 && v <= 2) ? v : 0;
     conditions = (conditionSel > 0);
     return true;
 }

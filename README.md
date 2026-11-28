@@ -16,6 +16,8 @@ que la UI, el teclado, la voz y el BLE se comportan igual.
    (TFT ILI9341, teclado 4×4, I2S MAX98357A, LEDs).
 2. **Display y teclado** — vía HRT-libs (carpeta `HRT-libs/` del repo):
    HRT_TFT + HRT_KEYPAD, con el fix del fantasma de '1' incluido.
+   SPI del TFT bajado a 16 MHz y recuperación del panel (`displayRecover()`)
+   para tolerar glitches del riel 3V3 compartido.
 3. **Voz** — 124 frases × 2 idiomas convertidas a **Opus ~8 kbps**
    (16 kHz mono, frames de 20 ms) en el contenedor `.bop` (ver abajo),
    viviendo en LittleFS (`data/v/{es,en}/`). Idioma según `profile.lang`.
@@ -76,16 +78,23 @@ encender/apagar el amplificador.
 | D | ☰ Menú | repetir opciones del menú |
 | * | F rosa | femenino |
 | # | M azul | masculino |
-| 0-9 | números | edad, listas 1-7 / 1-6, menú 1-2 |
+| 0-9 | números | edad, padecimientos 1-2, menú 1-2 |
 
 ## Comportamiento simulado (a proposito)
 
 - **La muneca esta "puesta" desde el inicio**: no hay fase de
   no-deteccion; la senal se estabiliza (~1.5 s) y arranca el cuenta
   atras de 3 s hacia la medicion de 2 minutos.
-- **La lectura fake sale siempre VERDE**: el BPM simulado es el centro
-  del rango del perfil → led verde + banda "Verde: adecuado" siempre.
-  (Cuando llegue la tabla de referencia real, aqui se eligira el caso.)
+- **Registro sin deporte/actividad**: solo idioma → edad → sexo →
+  padecimiento (1 Asma controlada, 2 Hipertensión).
+- **BPM simulado por caso de prueba**: al iniciar la medición se elige
+  aleatoriamente dentro del intervalo del perfil y se muestra ese valor
+  en el resultado, con su categoría y LED correspondiente:
+  - Mujer 53, asma: 75–85 → verde.
+  - Hombre 23, sin padecimiento: 65–80 → verde.
+  - Mujer 22, sin padecimiento: 100–105 → amarillo (forzado).
+  - Mujer 49, hipertensión: 70–85 → verde.
+  - Cualquier otro perfil: centro de su rango de referencia.
 - **Tecla D en la pantalla de senal**: alterna la muneca
   puesta/quitada a mano (depuración; no está en la UI). Si la quitas
   a mitad de medicion, vuelve el flujo real de reintento (J07).
@@ -124,17 +133,28 @@ Origen: `.ogg` TTS (24 kHz) de tus Descargas → ffmpeg
 (ES 580 KB + EN 490 KB, ~20 min de voz en total). Decoder en el
 dispositivo: `lib/voice` sobre `sh123/esp32_opus` (libopus fixed-point).
 
+## Estabilidad (3V3 compartido)
+
+El TFT, el ampli y los LEDs comparten el 3V3 de la PCB. Para reducir los
+fallos intermitentes de texto/audio:
+
+- SPI del TFT a **16 MHz** (antes 24 MHz) y `displayRecover()` al volver
+  al menú o al resultado (reenvía la secuencia de init del ILI9341).
+- Audio con DMA de **8×512** (~256 ms), escritura tolerante a bloques
+  parciales, buffers estáticos y `.bop` precargado en RAM antes de sonar.
+- Beeps a menor amplitud y voz con ganancia 0.7 para bajar el pico de
+  corriente del MAX98357A.
+- Logs de `reset_reason`, heap libre/mínima cada 30 s.
+
 ## Pendientes (TODO)
 
 1. **UUIDs BLE reales** de tu app → sustituir en `lib/ble/ble.cpp`.
-2. **Tabla completa de referencia BPM** → sustituir la aproximación de
-   `computeRange()` en `lib/profile/profile.cpp` (marcado con TODO).
-3. **CMD remoto** (`{"cmd":"measure"}`) → definir con tu app.
-4. **K02**: el audio dice un número fijo; el BPM real va en la pantalla
+2. **CMD remoto** (`{"cmd":"measure"}`) → definir con tu app.
+3. **K02**: el audio dice un número fijo; el BPM real va en la pantalla
    y en el JSON de BLE. Si quieres, se regenera el TTS con número
    variable (sería sintetizar la frase en el dispositivo o añadir más
    audios).
-5. Registro editable desde la app (PROFILE write ya llega; falta
+4. Registro editable desde la app (PROFILE write ya llega; falta
    refrescar la UI si cambia en caliente).
 
 ## Estructura

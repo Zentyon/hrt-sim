@@ -10,6 +10,7 @@
 // built-in sin ñ/acentos/simbolos especiales).
 
 void displayInit();
+void displayRecover();   // re-inicializa el panel si se desincroniza
 void clearScreen();
 void drawTitle(const char* title);
 void drawCheck(int x, int y, uint16_t color);
@@ -22,10 +23,8 @@ void showOnLang();
 void showOnAge();
 void updateAgeDisplay();
 void showOnGender();
-void showOnExercise();               // ¿practica deporte? A/B
-void showOnExerciseIntensity();      // deportes 1-7 o actividad 1-3
 void showOnConditions();             // ¿padecimiento? A/B
-void showOnConditionType();          // padecimientos 1-6
+void showOnConditionType();          // padecimientos 1-2
 void showReview();                   // verificar registro
 
 // Menu y configuracion

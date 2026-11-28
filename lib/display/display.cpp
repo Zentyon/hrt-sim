@@ -18,6 +18,16 @@ void displayInit()
     clearScreen();
 }
 
+// Recuperacion del panel: el RST del TFT va a EN, asi que un glitch del
+// riel puede dejar el ILI9341 desincronizado sin reiniciar el ESP32.
+// tft.init() reenvia la secuencia de arranque (incluye SWRESET).
+void displayRecover()
+{
+    tft.init();
+    tft.setRotation(0);
+    clearScreen();
+}
+
 void clearScreen()
 {
     tft.fillScreen(TFT_BLACK);
@@ -131,67 +141,10 @@ void showOnGender()
     tft.drawString(lang == 'E' ? "# Masculino" : "# Male", 40, 90);
 }
 
-// ¿Practica algun deporte? (G01: A=si, B=no)
-void showOnExercise()
-{
-    clearScreen();
-    drawTitle(lang == 'E' ? "Deporte" : "Sport");
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_WHITE);
-    tft.drawString(lang == 'E' ? "Practica algun" : "Do you play a", 40, 45);
-    tft.drawString(lang == 'E' ? "deporte?" : "sport?", 40, 70);
-    tft.drawString("A", 40, 110);
-    drawCheck(58, 110, TFT_GREEN);
-    tft.drawString(lang == 'E' ? " Si" : " Yes", 72, 110);
-    tft.drawString("B", 40, 140);
-    drawCross(58, 140, TFT_RED);
-    tft.drawString(" No", 72, 140);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_DARKGREY);
-    tft.drawString("C. " + String(lang == 'E' ? "Volver" : "Back"), 120, 180);
-}
-
-// Si eligio deporte: lista 1-7 (G02-G09). Si no: nivel de actividad
-// 1-3 (F01). Mismo estado, dos pantallas.
-void showOnExerciseIntensity()
-{
-    clearScreen();
-    if (exerciseType == 1)
-    {
-        drawTitle(lang == 'E' ? "Deporte" : "Sport");
-        const char** sn = sportNames[lang == 'E' ? 0 : 1];
-        tft.setTextSize(1);
-        tft.setTextColor(TFT_WHITE);
-        char buf[48];
-        for (int i = 0; i < 6; i++)
-        {
-            snprintf(buf, sizeof(buf), "%d. %s", i + 1, sn[i]);
-            tft.drawString(buf, 30, 38 + i * 16);
-        }
-        tft.drawString(lang == 'E' ? "7. Otro deporte" : "7. Other sport", 30, 38 + 6 * 16);
-        tft.setTextSize(1);
-        tft.setTextColor(TFT_DARKGREY);
-        tft.drawString(lang == 'E' ? "A. Ok   C. Volver" : "A. Ok   C. Back", 60, 165);
-    }
-    else
-    {
-        drawTitle(lang == 'E' ? "Actividad" : "Activity level");
-        tft.setTextSize(2);
-        tft.setTextColor(TFT_WHITE);
-        tft.drawString(lang == 'E' ? "1. Baja" : "1. Low", 40, 55);
-        tft.drawString(lang == 'E' ? "2. Media" : "2. Medium", 40, 85);
-        tft.drawString(lang == 'E' ? "3. Alta" : "3. High", 40, 115);
-        tft.setTextSize(1);
-        tft.setTextColor(TFT_DARKGREY);
-        tft.drawString("A. " + String(lang == 'E' ? "Ok" : "Ok") + "   C. " +
-                       String(lang == 'E' ? "Volver" : "Back"), 60, 160);
-    }
-}
-
 void showOnConditions()
 {
     clearScreen();
-    drawTitle(lang == 'E' ? "Enf. Cardiacas" : "Heart Cond.");
+    drawTitle(lang == 'E' ? "Padecimiento" : "Condition");
     tft.setTextSize(2);
     tft.setTextColor(TFT_WHITE);
     tft.drawString("A", 40, 70);
@@ -208,22 +161,17 @@ void showOnConditionType()
     drawTitle(lang == 'E' ? "Padecimiento" : "Condition");
     tft.setTextSize(1);
     tft.setTextColor(TFT_WHITE);
-    // Orden identico a los audios H03-H08
-    const char* dn[2][6] = {
-        {"1. Diabetes","2. Hipertension","3. Hipertiroidismo","4. Anemia","5. Asma","6. Insuf. cardiaca"},
-        {"1. Diabetes","2. Hypertension","3. Hyperthyroidism","4. Anemia","5. Asthma","6. Heart failure"}
+    // Orden: 1=Asma controlada, 2=Hipertension.
+    const char* dn[2][2] = {
+        {"1. Asma controlada", "2. Hipertension"},
+        {"1. Controlled asthma", "2. Hypertension"}
     };
     int li = (lang == 'E') ? 0 : 1;
-    tft.drawString(dn[li][0], 30, 45);
-    tft.drawString(dn[li][1], 30, 65);
-    tft.drawString(dn[li][2], 30, 85);
-    tft.drawString(dn[li][3], 30, 105);
-    tft.drawString(dn[li][4], 30, 125);
-    tft.drawString(dn[li][5], 30, 145);
+    tft.drawString(dn[li][0], 30, 55);
+    tft.drawString(dn[li][1], 30, 80);
     tft.setTextSize(1);
     tft.setTextColor(TFT_DARKGREY);
-    tft.drawString("A. " + String(lang == 'E' ? "Ok" : "Ok") + "   C. " +
-                   String(lang == 'E' ? "Volver" : "Back"), 60, 175);
+    tft.drawString(lang == 'E' ? "A. Ok   C. Volver" : "A. Ok   C. Back", 60, 175);
 }
 
 // Verificar registro antes de entrar al menu (I01/I02)
@@ -243,35 +191,16 @@ void showReview()
              lang == 'E' ? "Edad: " : "Age: ", age, genStr);
     tft.drawString(buf, 20, 42);
 
-    char exBuf[48];
-    if (exerciseType == 1)
-        snprintf(exBuf, sizeof(exBuf), "%s%s",
-                 lang == 'E' ? "Deporte: " : "Sport: ",
-                 sportNames[lang == 'E' ? 0 : 1][sportSel]);
-    else if (exerciseType == 2)
-    {
-        const char* lvl[3] = {"Baja", "Media", "Alta"};
-        const char* lvlEn[3] = {"Low", "Medium", "High"};
-        snprintf(exBuf, sizeof(exBuf), "%s%s",
-                 lang == 'E' ? "Actividad: " : "Activity: ",
-                 (lang == 'E' ? lvl : lvlEn)[exerciseLevel]);
-    }
-    else
-        snprintf(exBuf, sizeof(exBuf), "%s%s",
-                 lang == 'E' ? "Actividad: " : "Activity: ",
-                 lang == 'E' ? "Ninguna" : "None");
-    tft.drawString(exBuf, 20, 62);
-
-    const char* condNames[2][7] = {
-        {"", "Diabetes", "Hipertension", "Hipertiroidismo", "Anemia", "Asma", "Insuf. cardiaca"},
-        {"", "Diabetes", "Hypertension", "Hyperthyroidism", "Anemia", "Asthma", "Heart failure"}
+    const char* condNames[2][3] = {
+        {"", "Asma controlada", "Hipertension"},
+        {"", "Controlled asthma", "Hypertension"}
     };
     int ci = (lang == 'E') ? 0 : 1;
     snprintf(buf, sizeof(buf), "%s%s",
              lang == 'E' ? "Padecim.: " : "Condition: ",
              (conditionSel > 0) ? condNames[ci][conditionSel]
                                 : (lang == 'E' ? "Ninguno" : "None"));
-    tft.drawString(buf, 20, 82);
+    tft.drawString(buf, 20, 68);
 
     tft.setTextSize(2);
     tft.setTextColor(TFT_WHITE);
@@ -331,40 +260,35 @@ void showConfigProfile()
     tft.setTextSize(2);
     tft.setTextColor(TFT_CYAN);
 
-    String langStr = (lang == 'E') ? "Espanol" : "English";
-    tft.drawString((lang == 'E' ? "Idioma: " : "Language: ") + langStr, 20, 45);
-    tft.drawString((lang == 'E' ? "Edad: " : "Age: ") + String(age), 20, 70);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%s%s",
+             lang == 'E' ? "Idioma: " : "Language: ",
+             (lang == 'E') ? "Espanol" : "English");
+    tft.drawString(buf, 20, 45);
 
-    String genStr;
-    if (gender == 'M')      genStr = (lang == 'E' ? "Masculino" : "Male");
-    else if (gender == 'F') genStr = (lang == 'E' ? "Femenino" : "Female");
-    else                    genStr = (lang == 'E' ? "Sin definir" : "Not set");
-    tft.drawString((lang == 'E' ? "Genero: " : "Gender: ") + genStr, 20, 95);
+    snprintf(buf, sizeof(buf), "%s%d", lang == 'E' ? "Edad: " : "Age: ", age);
+    tft.drawString(buf, 20, 70);
 
-    String exDisplay;
-    if (exerciseType == 0)
-        exDisplay = (lang == 'E' ? "Ninguno" : "None");
-    else if (exerciseType == 1)
-        exDisplay = String(sportNames[lang == 'E' ? 0 : 1][sportSel]);
-    else
-    {
-        String lvl[] = {"Baja", "Media", "Alta"};
-        String lvlEn[] = {"Low", "Medium", "High"};
-        exDisplay = (lang == 'E' ? "Otro: " : "Other: ") + (lang == 'E' ? lvl[exerciseLevel] : lvlEn[exerciseLevel]);
-    }
-    tft.drawString((lang == 'E' ? "Actividad: " : "Activity: ") + exDisplay, 20, 120);
+    const char* genStr = (gender == 'M') ? (lang == 'E' ? "Masculino" : "Male")
+                       : (gender == 'F') ? (lang == 'E' ? "Femenino" : "Female")
+                                         : (lang == 'E' ? "Sin definir" : "Not set");
+    snprintf(buf, sizeof(buf), "%s%s", lang == 'E' ? "Genero: " : "Gender: ", genStr);
+    tft.drawString(buf, 20, 95);
 
-    const char* condNames[2][8] = {
-        {"", "Diabetes", "Hipertension", "Hipertiroidismo", "Hipotiroidismo", "Anemia", "Asma controlada", "Insuf. cardiaca"},
-        {"", "Diabetes", "Hypertension", "Hyperthyroidism", "Hypothyroidism", "Anemia", "Controlled asthma", "Heart failure"}
+    const char* condNames[2][3] = {
+        {"", "Asma controlada", "Hipertension"},
+        {"", "Controlled asthma", "Hypertension"}
     };
     int ci = (lang == 'E') ? 0 : 1;
-    String condStr = (conditionSel > 0) ? String(condNames[ci][conditionSel]) : (lang == 'E' ? "Ninguna" : "None");
-    tft.drawString((lang == 'E' ? "Enf. Card.: " : "Heart Cond: ") + condStr, 20, 145);
+    snprintf(buf, sizeof(buf), "%s%s",
+             lang == 'E' ? "Padecim.: " : "Condition: ",
+             (conditionSel > 0) ? condNames[ci][conditionSel]
+                                : (lang == 'E' ? "Ninguno" : "None"));
+    tft.drawString(buf, 20, 120);
 
     tft.setTextSize(1);
     tft.setTextColor(TFT_DARKGREY);
-    tft.drawString("A. " + String(lang == 'E' ? "Volver" : "Back"), 120, 170);
+    tft.drawString(lang == 'E' ? "A. Volver" : "A. Back", 120, 170);
 }
 
 void showConfigReset()
@@ -659,11 +583,14 @@ void showResult(int cat)
 
     tft.setTextSize(2);
     tft.setTextColor(TFT_CYAN);
-    snprintf(buf, sizeof(buf), "%s%d BPM", lang == 'E' ? "Promedio: " : "Average: ", m.avgBpm);
+    // Valor seleccionado por el simulador (el que se clasifica).
+    snprintf(buf, sizeof(buf), "%s%d BPM", lang == 'E' ? "BPM: " : "BPM: ", simGetTargetBpm());
     tft.drawString(buf, 20, 40);
-    snprintf(buf, sizeof(buf), "%s%d BPM", lang == 'E' ? "Maximo: " : "Max: ", m.maxBpm);
+    snprintf(buf, sizeof(buf), "%s%d  %s%d",
+             lang == 'E' ? "Prom: " : "Avg: ", m.avgBpm,
+             lang == 'E' ? "Max: " : "Max: ", m.maxBpm);
     tft.drawString(buf, 20, 62);
-    snprintf(buf, sizeof(buf), "%s%d BPM", lang == 'E' ? "Minimo: " : "Min: ", m.minBpm);
+    snprintf(buf, sizeof(buf), "%s%d BPM", lang == 'E' ? "Min: " : "Min: ", m.minBpm);
     tft.drawString(buf, 20, 84);
 
     int totalSec = MEASURE_DURATION / 1000;

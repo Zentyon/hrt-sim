@@ -4,8 +4,7 @@
 // Maquina de estados del HRT-Sim, fiel al diagrama de flujo:
 //
 //   arranque -> registro valido?
-//     no  -> idioma -> edad -> sexo -> deporte (si: lista 1-7 /
-//           no: actividad 1-3) -> padecimiento (si: lista 1-6 / no)
+//     no  -> idioma -> edad -> sexo -> padecimiento (si: lista 1-2 / no)
 //           -> revision -> menu
 //     si  -> menu
 //   menu (1=medir, 2=config)
@@ -21,10 +20,8 @@ enum State {
     ST_ON_LANG,
     ST_ON_AGE,
     ST_ON_GENDER,
-    ST_ON_EXERCISE,            // ¿practica deporte? A=si B=no
-    ST_ON_EXERCISE_INTENSITY,  // deportes 1-7 o actividad 1-3
     ST_ON_CONDITIONS,          // ¿padecimiento? A=si B=no
-    ST_ON_CONDITION_TYPE,      // padecimientos 1-6
+    ST_ON_CONDITION_TYPE,      // padecimientos 1-2
     ST_ON_REVIEW,              // verificar registro (I01/I02)
     ST_MENU,
     ST_CONFIG,
